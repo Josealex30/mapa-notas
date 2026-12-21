@@ -116,7 +116,8 @@ const map = new maplibregl.Map({
   container: 'map',
   style: 'https://tiles.openfreemap.org/styles/liberty',
   center: [-84.09, 9.93], // San José
-  zoom: 11
+  zoom: 11,
+  maxBounds: [[-86.3, 7.8], [-82.2, 11.4]] // solo Costa Rica
 });
 map.addControl(new maplibregl.NavigationControl());
 // Contorno de provincias (nivel 4) y del país (nivel 2)
@@ -257,12 +258,12 @@ $('find').oninput = () => {
 async function findPlaces(q) {
   request = new AbortController();
   const c = map.getCenter();
-  const url = 'https://photon.komoot.io/api/?' + new URLSearchParams({ q, limit: 6, lat: c.lat, lon: c.lng });
+  const url = 'https://photon.komoot.io/api/?' + new URLSearchParams({ q, limit: 20, lat: c.lat, lon: c.lng, bbox: '-85.98,8.0,-82.5,11.23' });
   try {
     const res = await fetch(url, { signal: request.signal });
     if (!res.ok) throw new Error(res.status);
-    const { features } = await res.json();
-    if (!features.length) return message('Sin resultados. Probá con otro nombre.');
+    const features = (await res.json()).features.filter(f => f.properties.countrycode === 'CR').slice(0, 6);
+    if (!features.length) return message('Sin resultados en Costa Rica. Probá con otro nombre.');
     features.forEach(({ properties: r, geometry }) => {
       const [lng, lat] = geometry.coordinates;
       const name = r.name || [r.street, r.housenumber].filter(Boolean).join(' ') || q;
@@ -309,7 +310,7 @@ $('cats').onclick = async e => {
   try {
     const res = await fetch('https://photon.komoot.io/reverse?' + params, { signal: nearby.signal });
     if (!res.ok) throw new Error(res.status);
-    const { features } = await res.json();
+    const features = (await res.json()).features.filter(f => f.properties.countrycode === 'CR');
     if (!features.length) return message('No hay ninguno registrado en esta zona. Mové el mapa y probá de nuevo.');
     message(features.length + ' encontrados. Tocá un punto naranja para guardarlo.');
     const bounds = new maplibregl.LngLatBounds();
