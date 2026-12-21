@@ -52,6 +52,7 @@ aside>*{flex-shrink:0}
   #toggle{display:block}
   #views{left:8px;top:8px}
 }
+button:disabled{opacity:.45;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -79,6 +80,7 @@ aside>*{flex-shrink:0}
   </form>
   <input id="search" type="search" placeholder="Buscar en mis notas" aria-label="Buscar en mis notas">
   <ul id="list"></ul>
+  <button id="clear" type="button">Limpiar mapa</button>
   <details><summary>Respaldo de notas</summary>
   <div class="row">
     <button id="export">Exportar respaldo</button>
@@ -120,6 +122,24 @@ const map = new maplibregl.Map({
   maxBounds: [[-86.3, 7.8], [-82.2, 11.4]] // solo Costa Rica
 });
 map.addControl(new maplibregl.NavigationControl());
+// Estilo moderno: colores planos, calles blancas y sin texturas
+map.on('load', () => {
+  for (const l of map.getStyle().layers) {
+    const id = l.id, src = l['source-layer'];
+    const paint = (prop, value) => map.setPaintProperty(id, prop, value);
+    if (l.type === 'background') paint('background-color', '#f5f5f3');
+    else if (l.source === 'ne2_shaded' || l.type === 'fill-extrusion') map.setLayoutProperty(id, 'visibility', 'none');
+    else if (l.type === 'fill' && src === 'water') paint('fill-color', '#9fd3f5');
+    else if (l.type === 'fill' && (src === 'park' || /wood|grass|park/.test(id))) paint('fill-color', '#cdeccb');
+    else if (l.type === 'fill' && src === 'building') paint('fill-color', '#e8e8e6');
+    else if (l.type === 'line' && src === 'transportation' && !/rail|path|pedestrian/.test(id)) {
+      const main = /motorway|trunk|primary/.test(id);
+      if (/casing/.test(id)) paint('line-color', main ? '#e9b949' : '#dcdcd8');
+      else paint('line-color', main ? '#fddc7a' : '#ffffff');
+    }
+  }
+});
+
 // Contorno de provincias (nivel 4) y del país (nivel 2)
 map.on('load', () => map.addLayer({
   id: 'limites',
@@ -148,6 +168,7 @@ function label(marker, text) {
 }
 
 function render() {
+  $('export').disabled = !places.length;
   markers.forEach(m => m.remove());
   markers.clear();
   $('list').replaceChildren();
@@ -237,10 +258,15 @@ $('import').onclick = () => $('file').click();
 $('file').onchange = async e => {
   try {
     const data = JSON.parse(await e.target.files[0].text());
-    const ids = new Set(places.map(p => p.id));
-    places.push(...data.filter(p => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng) && !ids.has(p.id))
-      .map(p => ({ ...p, note: String(p.note || '') })));
-    save();
+    if (!Array.isArray(data)) throw new Error('formato');
+    const valid = data.filter(p => p && p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng))
+      .map((p, i) => ({ ...p, id: p.id || Date.now() + i, note: String(p.note || '') }));
+    if (data.length && !valid.length) throw new Error('formato');
+    if (!places.length || confirm(`Se borrarán tus ${places.length} lugares y quedarán los ${valid.length} del archivo. ¿Continuar?`)) {
+      places = valid;
+      close();
+      save();
+    }
   } catch { alert('Ese archivo no es un respaldo válido.'); }
   e.target.value = '';
 };
@@ -377,6 +403,20 @@ function panel(open) {
 }
 $('toggle').onclick = () => panel(document.querySelector('aside').classList.contains('min'));
 $('find').addEventListener('focus', () => panel(true));
+
+$('clear').onclick = () => {
+  if (places.length && !confirm(`Se borrarán tus ${places.length} lugares guardados y sus notas. ¿Continuar?`)) return;
+  nearby?.abort();
+  request?.abort();
+  clearTimeout(timer);
+  found.forEach(m => m.remove());
+  found = [];
+  $('results').replaceChildren();
+  $('find').value = $('search').value = '';
+  close();
+  places = [];
+  save();
+};
 
 render();
 </script>
