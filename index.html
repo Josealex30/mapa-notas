@@ -53,6 +53,8 @@ aside>*{flex-shrink:0}
   #views{left:8px;top:8px}
 }
 button:disabled{opacity:.45;cursor:not-allowed}
+.rutas{display:grid;gap:6px;margin-bottom:8px}
+.rutas a{display:block;padding:10px;border-radius:6px;background:#17322b;color:#fff;text-align:center;text-decoration:none;font-weight:700}
 </style>
 </head>
 <body>
@@ -201,7 +203,15 @@ function showNote(p) {
   n.className = 'nota';
   b.textContent = 'Editar';
   b.onclick = () => open(p);
-  box.append(t, n, b);
+  const routes = document.createElement('div');
+  routes.className = 'rutas';
+  [['Ir con Google Maps', `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`],
+   ['Ir con Waze', `https://waze.com/ul?ll=${p.lat},${p.lng}&navigate=yes`]].forEach(([text, href]) => {
+    const a = document.createElement('a');
+    Object.assign(a, { textContent: text, href, target: '_blank', rel: 'noopener' });
+    routes.append(a);
+  });
+  box.append(t, n, routes, b);
   popup = new maplibregl.Popup({ offset: 36 }).setLngLat([p.lng, p.lat]).setDOMContent(box).addTo(map);
 }
 
