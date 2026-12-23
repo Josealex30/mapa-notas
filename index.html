@@ -321,6 +321,8 @@ $('find').oninput = () => {
 async function findPlaces(q) {
   request = new AbortController();
   const c = map.getCenter();
+  const plus = q.match(/^([23456789CFGHJMPQRVWX]{2,8}\+[23456789CFGHJMPQRVWX]*)\s*(.*)$/i);
+  if (plus) return plusSearch(plus[1].toUpperCase(), plus[2].trim(), request.signal, c);
   const url = 'https://photon.komoot.io/api/?' + new URLSearchParams({ q, limit: 20, lat: c.lat, lon: c.lng, bbox: '-85.98,8.0,-82.5,11.23' });
   try {
     const res = await fetch(url, { signal: request.signal });
@@ -522,6 +524,63 @@ $('route').onclick = async () => {
     tripMessage('No se pudo calcular la ruta. Intentá de nuevo en un momento.');
   }
 };
+
+// Códigos Plus (Open Location Code), como "XVWH+9P4 Heredia"
+const OLC = '23456789CFGHJMPQRVWX';
+function olcDecode(code) {
+  const d = code.replace('+', '');
+  let lat = -90, lng = -180, size = 20;
+  const pairs = Math.min(d.length, 10);
+  for (let i = 0; i < pairs; i += 2) {
+    lat += OLC.indexOf(d[i]) * size;
+    lng += OLC.indexOf(d[i + 1]) * size;
+    if (i + 2 < pairs) size /= 20;
+  }
+  let h = size, w = size;
+  for (let i = 10; i < d.length; i++) {
+    h /= 5; w /= 4;
+    const n = OLC.indexOf(d[i]);
+    lat += Math.floor(n / 4) * h;
+    lng += (n % 4) * w;
+  }
+  return { lat: lat + h / 2, lng: lng + w / 2 };
+}
+
+async function plusSearch(code, rest, signal, center) {
+  try {
+    let ref = { lat: center.lat, lng: center.lng };
+    if (rest) { // la localidad escrita da la referencia (ej. Heredia)
+      const res = await fetch('https://photon.komoot.io/api/?' + new URLSearchParams({ q: rest, limit: 1, bbox: '-85.98,8.0,-82.5,11.23' }), { signal });
+      const f = (await res.json()).features[0];
+      if (f) ref = { lng: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
+    }
+    const before = code.indexOf('+');
+    if (before < 8) { // código corto: completar con la zona de referencia
+      const a = ref.lat + 90, b = ref.lng + 180;
+      const prefix = (OLC[Math.floor(a / 20)] + OLC[Math.floor(b / 20)] + OLC[Math.floor(a % 20)] + OLC[Math.floor(b % 20)]).slice(0, 8 - before);
+      var pos = olcDecode(prefix + code);
+      if (pos.lat - ref.lat > .5) pos.lat -= 1; else if (pos.lat - ref.lat < -.5) pos.lat += 1;
+      if (pos.lng - ref.lng > .5) pos.lng -= 1; else if (pos.lng - ref.lng < -.5) pos.lng += 1;
+    } else pos = olcDecode(code);
+    if (!(pos.lat > 8 && pos.lat < 11.3 && pos.lng > -86.2 && pos.lng < -82.4)) return message('Ese código queda fuera de Costa Rica.');
+    const li = document.createElement('li'), b = document.createElement('button');
+    const t = document.createElement('strong'), d = document.createElement('span');
+    t.textContent = 'Código Plus ' + code;
+    d.textContent = rest || 'Tocá para marcarlo';
+    b.append(t, d);
+    b.onclick = () => {
+      $('results').replaceChildren();
+      $('find').value = '';
+      popup?.remove();
+      open({ id: Date.now(), lng: pos.lng, lat: pos.lat, name: rest || code, note: '' });
+      map.flyTo({ center: [pos.lng, pos.lat], zoom: 17 });
+    };
+    li.append(b);
+    $('results').replaceChildren(li);
+  } catch (e) {
+    if (e.name !== 'AbortError') message('No se pudo ubicar ese código. Intentá de nuevo.');
+  }
+}
 
 render();
 </script>
