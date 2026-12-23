@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa de notas</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+:root{--bg:#fbfcfa;--ink:#17322b;--soft:#5d726b;--line:#d5dfda;--pin:#c2255c;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#14211d;--ink:#e6efeb;--soft:#9db1aa;--line:#2d423b;--pin:#f06595;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{display:flex;font:16px/1.45 "Atkinson Hyperlegible",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+aside{width:340px;display:flex;flex-direction:column;border-right:1px solid var(--line);overflow:auto;padding:16px;gap:12px}
+#map{flex:1;min-width:0}
+h1{font-size:1.4rem;margin:0}
+p{margin:0;color:var(--soft)}
+input,textarea,button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+input,textarea{width:100%}
+textarea{min-height:100px;resize:vertical}
+button{cursor:pointer}
+.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+form{display:grid;gap:8px;border-left:4px solid var(--pin);padding-left:12px}
+[hidden]{display:none!important}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+ul{list-style:none;margin:0;padding:0}
+li button{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:10px 0}
+li span{display:block;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.maplibregl-popup-content{color:#17322b}
+.nota{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;margin:6px 0 10px}
+.etiqueta{position:absolute;top:100%;left:50%;transform:translateX(-50%);width:max-content;max-width:130px;text-align:center;font-size:12px;font-weight:700;line-height:1.2;color:#17322b;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff;cursor:pointer}
+@media (max-width:700px){
+  body{flex-direction:column-reverse}
+  aside{width:100%;height:45%;border-right:0;border-top:1px solid var(--line)}
+}
+html,body{height:100dvh;overflow:hidden}
+button,input,summary{min-height:44px}
+summary{cursor:pointer;line-height:44px}
+aside{flex-shrink:0}
+aside>*{flex-shrink:0}
+#cats{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+#cats button{white-space:nowrap}
+#views{position:fixed;top:10px;left:350px;display:flex;gap:4px;padding:4px;background:var(--bg);border-radius:8px;box-shadow:0 1px 6px #0004;z-index:5}
+#toggle{display:none}
+:focus-visible{outline:3px solid var(--pin);outline-offset:1px}
+@media (max-width:700px){
+  aside{height:45dvh;padding:8px 12px calc(12px + env(safe-area-inset-bottom));gap:8px}
+  aside.min{height:120px;overflow:hidden}
+  aside.min #cats,aside.min h1,aside.min p{display:none}
+  h1,aside p{display:none}
+  #toggle{display:block}
+  #views{left:8px;top:8px}
+}
+button:disabled{opacity:.45;cursor:not-allowed}
+.rutas{display:grid;gap:6px;margin-bottom:8px}
+.rutas a{display:block;padding:10px;border-radius:6px;background:#17322b;color:#fff;text-align:center;text-decoration:none;font-weight:700}
+li{display:flex;align-items:center;gap:8px}
+li button{flex:1}
+input[type=checkbox]{width:26px;height:26px;min-height:0;padding:0;flex:none;accent-color:var(--pin)}
+a.boton{display:block;padding:12px;border-radius:6px;background:#17322b;color:#fff;text-align:center;text-decoration:none;font-weight:700}
+#orden{margin:0;padding-left:22px}
+</style>
+</head>
+<body>
+<aside>
+  <button id="toggle" type="button" aria-expanded="true">Ver más mapa</button>
+  <h1>Mapa de notas</h1>
+  <p>Buscá un lugar o tocá un punto del mapa para agregar una nota.</p>
+  <input id="find" type="search" placeholder="Buscar lugares en el mapa" aria-label="Buscar lugares en el mapa">
+  <div class="row" id="cats">
+    <button data-tags="shop:hairdresser,shop:barber">Barberías y peluquerías</button>
+    <button data-tags="amenity:restaurant,amenity:fast_food">Restaurantes</button>
+    <button data-tags="amenity:pharmacy">Farmacias</button>
+    <button data-tags="shop:supermarket">Supermercados</button>
+    <button data-tags="">Quitar</button>
+  </div>
+  <ul id="results" aria-live="polite"></ul>
+  <form id="form" hidden>
+    <input id="name" placeholder="Nombre del lugar" aria-label="Nombre del lugar" required>
+    <textarea id="note" placeholder="Tu nota" aria-label="Nota"></textarea>
+    <div class="row">
+      <button class="primary">Guardar</button>
+      <button type="button" id="cancel">Cancelar</button>
+      <button type="button" id="del">Eliminar</button>
+    </div>
+  </form>
+  <input id="search" type="search" placeholder="Buscar en mis notas" aria-label="Buscar en mis notas">
+  <div class="row">
+    <button id="route" type="button" class="primary" disabled>Armar ruta</button>
+    <button id="unroute" type="button" hidden>Quitar ruta</button>
+  </div>
+  <div id="trip" hidden>
+    <p id="resumen"></p>
+    <ol id="orden"></ol>
+    <a id="gmapsRoute" class="boton" target="_blank" rel="noopener" hidden>Abrir ruta en Google Maps</a>
+  </div>
+  <ul id="list"></ul>
+  <button id="clear" type="button">Limpiar mapa</button>
+  <details><summary>Respaldo de notas</summary>
+  <div class="row">
+    <button id="export">Exportar respaldo</button>
+    <button id="import">Importar</button>
+    <input id="file" type="file" accept=".json" hidden>
+  </div>
+  </details>
+</aside>
+<main id="map"></main>
+  <div id="views">
+    <button data-view="mapa" class="primary">Mapa</button>
+    <button data-view="satelite">Satélite</button>
+    <button data-view="relieve">Relieve</button>
+  </div>
+
+
+<script>
+addEventListener('error', e => {
+  const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99;background:#c2255c;color:#fff;padding:10px';
+  d.textContent = 'Error: ' + e.message + ' (línea ' + e.lineno + ')';
+  document.body.append(d);
+});
+</script>
+<script crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'mapa-notas';
+let places = [];
+try { places = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
+let current = null, draft = null;
+const markers = new Map();
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  center: [-84.09, 9.93], // San José
+  zoom: 11,
+  maxBounds: [[-86.3, 7.8], [-82.2, 11.4]] // solo Costa Rica
+});
+map.addControl(new maplibregl.NavigationControl());
+// Estilo moderno: colores planos, calles blancas y sin texturas
+map.on('load', () => {
+  for (const l of map.getStyle().layers) {
+    const id = l.id, src = l['source-layer'];
+    const paint = (prop, value) => map.setPaintProperty(id, prop, value);
+    if (l.type === 'background') paint('background-color', '#f5f5f3');
+    else if (l.source === 'ne2_shaded' || l.type === 'fill-extrusion') map.setLayoutProperty(id, 'visibility', 'none');
+    else if (l.type === 'fill' && src === 'water') paint('fill-color', '#9fd3f5');
+    else if (l.type === 'fill' && (src === 'park' || /wood|grass|park/.test(id))) paint('fill-color', '#cdeccb');
+    else if (l.type === 'fill' && src === 'building') paint('fill-color', '#e8e8e6');
+    else if (l.type === 'line' && src === 'transportation' && !/rail|path|pedestrian/.test(id)) {
+      const main = /motorway|trunk|primary/.test(id);
+      if (/casing/.test(id)) paint('line-color', main ? '#e9b949' : '#dcdcd8');
+      else paint('line-color', main ? '#fddc7a' : '#ffffff');
+    }
+  }
+});
+
+// Contorno de provincias (nivel 4) y del país (nivel 2)
+map.on('load', () => map.addLayer({
+  id: 'limites',
+  type: 'line',
+  source: 'openmaptiles',
+  'source-layer': 'boundary',
+  filter: ['all', ['match', ['get', 'admin_level'], [2, 4], true, false], ['!=', ['get', 'maritime'], 1]],
+  layout: { 'line-join': 'round', 'line-cap': 'round' },
+  paint: { 'line-color': '#5f3dc4', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 2, 14, 4] }
+}));
+map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }));
+
+const color = () => getComputedStyle(document.documentElement).getPropertyValue('--pin').trim();
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(places)); }
+  catch { alert('No se pudo guardar. Exportá un respaldo.'); }
+  render();
+}
+
+function label(marker, text) {
+  const el = document.createElement('span');
+  el.className = 'etiqueta';
+  el.textContent = text;
+  marker.getElement().append(el);
+}
+
+const picked = new Set();
+function updateRouteBtn() {
+  $('route').disabled = !picked.size;
+  $('route').textContent = picked.size ? `Armar ruta (${picked.size})` : 'Armar ruta';
+}
+
+function render() {
+  picked.forEach(id => places.some(p => p.id === id) || picked.delete(id));
+  updateRouteBtn();
+  $('export').disabled = !places.length;
+  markers.forEach(m => m.remove());
+  markers.clear();
+  $('list').replaceChildren();
+  const q = $('search').value.toLowerCase();
+  places.forEach(p => {
+    const m = new maplibregl.Marker({ color: color() }).setLngLat([p.lng, p.lat]).addTo(map);
+    m.getElement().addEventListener('click', e => { e.stopPropagation(); showNote(p); });
+    markers.set(p.id, m);
+    label(m, p.name);
+    if (!(p.name + ' ' + p.note).toLowerCase().includes(q)) return;
+    const li = document.createElement('li'), b = document.createElement('button');
+    const t = document.createElement('strong'), s = document.createElement('span');
+    t.textContent = p.name;
+    s.textContent = p.note;
+    b.append(t, s);
+    b.onclick = () => { showNote(p); map.flyTo({ center: [p.lng, p.lat], zoom: 16 }); };
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.checked = picked.has(p.id);
+    chk.title = chk.ariaLabel = 'Incluir en la ruta';
+    chk.onchange = () => { chk.checked ? picked.add(p.id) : picked.delete(p.id); updateRouteBtn(); };
+    li.append(chk, b);
+    $('list').append(li);
+  });
+}
+
+let popup = null;
+function showNote(p) {
+  close();
+  panel(false);
+  const box = document.createElement('div');
+  const t = document.createElement('strong'), n = document.createElement('div'), b = document.createElement('button');
+  t.textContent = p.name;
+  n.textContent = p.note || 'Sin nota';
+  n.className = 'nota';
+  b.textContent = 'Editar';
+  b.onclick = () => open(p);
+  const routes = document.createElement('div');
+  routes.className = 'rutas';
+  [['Ir con Google Maps', `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`],
+   ['Ir con Waze', `https://waze.com/ul?ll=${p.lat},${p.lng}&navigate=yes`]].forEach(([text, href]) => {
+    const a = document.createElement('a');
+    Object.assign(a, { textContent: text, href, target: '_blank', rel: 'noopener' });
+    routes.append(a);
+  });
+  box.append(t, n, routes, b);
+  popup = new maplibregl.Popup({ offset: 36 }).setLngLat([p.lng, p.lat]).setDOMContent(box).addTo(map);
+}
+
+function open(p) {
+  close();
+  current = p;
+  panel(true);
+  $('form').hidden = false;
+  $('name').value = p.name;
+  $('note').value = p.note;
+  const saved = places.includes(p);
+  $('del').hidden = !saved;
+  if (!saved) draft = new maplibregl.Marker({ color: '#868e96' }).setLngLat([p.lng, p.lat]).addTo(map);
+  document.querySelector('aside').scrollTop = 0;
+}
+
+function close() {
+  popup?.remove();
+  draft?.remove();
+  draft = current = null;
+  $('form').hidden = true;
+}
+
+map.on('click', e => {
+  // Si tocás un comercio o sitio, toma su nombre del mapa
+  const found = map.queryRenderedFeatures(e.point).find(f => f.layer.type === 'symbol' && f.properties.name);
+  open({ id: Date.now(), lng: e.lngLat.lng, lat: e.lngLat.lat, name: found?.properties.name || '', note: '' });
+});
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  current.name = $('name').value.trim();
+  current.note = $('note').value.trim();
+  if (!places.includes(current)) places.unshift(current);
+  close();
+  save();
+};
+$('cancel').onclick = close;
+$('del').onclick = () => {
+  if (!confirm('¿Eliminar este lugar?')) return;
+  places = places.filter(p => p !== current);
+  close();
+  save();
+};
+$('search').oninput = render;
+
+$('export').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(places, null, 2)], { type: 'application/json' }));
+  a.download = 'mis-lugares.json';
+  a.click();
+};
+$('import').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    if (!Array.isArray(data)) throw new Error('formato');
+    const valid = data.filter(p => p && p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng))
+      .map((p, i) => ({ ...p, id: p.id || Date.now() + i, note: String(p.note || '') }));
+    if (data.length && !valid.length) throw new Error('formato');
+    if (!places.length || confirm(`Se borrarán tus ${places.length} lugares y quedarán los ${valid.length} del archivo. ¿Continuar?`)) {
+      places = valid;
+      close();
+      save();
+    }
+  } catch { alert('Ese archivo no es un respaldo válido.'); }
+  e.target.value = '';
+};
+
+let timer, request;
+$('find').oninput = () => {
+  clearTimeout(timer);
+  request?.abort();
+  $('results').replaceChildren();
+  const q = $('find').value.trim();
+  if (q.length < 3) return;
+  timer = setTimeout(() => findPlaces(q), 400);
+};
+
+async function findPlaces(q) {
+  request = new AbortController();
+  const c = map.getCenter();
+  const url = 'https://photon.komoot.io/api/?' + new URLSearchParams({ q, limit: 20, lat: c.lat, lon: c.lng, bbox: '-85.98,8.0,-82.5,11.23' });
+  try {
+    const res = await fetch(url, { signal: request.signal });
+    if (!res.ok) throw new Error(res.status);
+    const features = (await res.json()).features.filter(f => f.properties.countrycode === 'CR').slice(0, 6);
+    if (!features.length) return message('Sin resultados en Costa Rica. Probá con otro nombre.');
+    features.forEach(({ properties: r, geometry }) => {
+      const [lng, lat] = geometry.coordinates;
+      const name = r.name || [r.street, r.housenumber].filter(Boolean).join(' ') || q;
+      const li = document.createElement('li'), b = document.createElement('button');
+      const t = document.createElement('strong'), d = document.createElement('span');
+      t.textContent = name;
+      d.textContent = [r.street, r.city, r.state, r.country].filter(Boolean).join(', ');
+      b.append(t, d);
+      b.onclick = () => {
+        $('results').replaceChildren();
+        $('find').value = '';
+        popup?.remove();
+        open({ id: Date.now(), lng, lat, name, note: '' });
+        map.flyTo({ center: [lng, lat], zoom: 16 });
+      };
+      li.append(b);
+      $('results').append(li);
+    });
+  } catch (e) {
+    if (e.name !== 'AbortError') message('No se pudo buscar. Revisá tu conexión e intentá de nuevo.');
+  }
+}
+
+function message(text) {
+  const li = document.createElement('li');
+  li.textContent = text;
+  $('results').replaceChildren(li);
+}
+
+let found = [], nearby;
+$('cats').onclick = async e => {
+  const tags = e.target.dataset.tags;
+  if (tags === undefined) return;
+  nearby?.abort();
+  found.forEach(m => m.remove());
+  found = [];
+  $('results').replaceChildren();
+  if (!tags) return;
+  nearby = new AbortController();
+  message('Buscando cerca del centro del mapa…');
+  const c = map.getCenter();
+  const params = new URLSearchParams({ lat: c.lat, lon: c.lng, radius: 3, limit: 40 });
+  tags.split(',').forEach(t => params.append('osm_tag', t));
+  try {
+    const res = await fetch('https://photon.komoot.io/reverse?' + params, { signal: nearby.signal });
+    if (!res.ok) throw new Error(res.status);
+    const features = (await res.json()).features.filter(f => f.properties.countrycode === 'CR');
+    if (!features.length) return message('No hay ninguno registrado en esta zona. Mové el mapa y probá de nuevo.');
+    message(features.length + ' encontrados. Tocá un punto naranja para guardarlo.');
+    const bounds = new maplibregl.LngLatBounds();
+    features.forEach(({ properties: r, geometry }) => {
+      const [lng, lat] = geometry.coordinates;
+      const name = r.name || 'Sin nombre';
+      const m = new maplibregl.Marker({ color: '#e8590c', scale: .8 }).setLngLat([lng, lat]).addTo(map);
+      m.getElement().title = name;
+      label(m, name);
+      m.getElement().addEventListener('click', ev => {
+        ev.stopPropagation();
+        popup?.remove();
+        open({ id: Date.now(), lng, lat, name, note: '' });
+      });
+      found.push(m);
+      bounds.extend([lng, lat]);
+    });
+    map.fitBounds(bounds, { padding: 50, maxZoom: 16 });
+  } catch (err) {
+    if (err.name !== 'AbortError') message('No se pudo buscar. Intentá de nuevo en un momento.');
+  }
+};
+
+map.on('load', () => {
+  const below = map.getStyle().layers.find(l => l.type === 'symbol')?.id;
+  map.addSource('satelite', {
+    type: 'raster',
+    tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+    tileSize: 256,
+    maxzoom: 18,
+    attribution: 'Esri, Vantor, Earthstar Geographics, GIS User Community'
+  });
+  const dem = {
+    type: 'raster-dem',
+    tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+    encoding: 'terrarium',
+    tileSize: 256,
+    maxzoom: 14,
+    attribution: 'Terrain Tiles (AWS Open Data)'
+  };
+  map.addSource('sombras', dem);
+  map.addSource('terreno', dem);
+  map.addLayer({ id: 'satelite', type: 'raster', source: 'satelite', layout: { visibility: 'none' } }, below);
+  map.addLayer({ id: 'relieve', type: 'hillshade', source: 'sombras', layout: { visibility: 'none' } }, below);
+
+  $('views').onclick = e => {
+    const view = e.target.dataset.view;
+    if (!view) return;
+    map.setLayoutProperty('satelite', 'visibility', view === 'satelite' ? 'visible' : 'none');
+    map.setLayoutProperty('relieve', 'visibility', view === 'relieve' ? 'visible' : 'none');
+    map.setTerrain(view === 'relieve' ? { source: 'terreno', exaggeration: 1.4 } : null);
+    map.easeTo({ pitch: view === 'relieve' ? 55 : 0 });
+    for (const b of $('views').children) b.classList.toggle('primary', b === e.target);
+  };
+});
+
+function panel(open) {
+  const a = document.querySelector('aside');
+  a.classList.toggle('min', !open);
+  a.scrollTop = 0;
+  $('toggle').textContent = open ? 'Ver más mapa' : 'Abrir panel';
+  $('toggle').setAttribute('aria-expanded', open);
+  map.resize();
+}
+$('toggle').onclick = () => panel(document.querySelector('aside').classList.contains('min'));
+$('find').addEventListener('focus', () => panel(true));
+
+$('clear').onclick = () => {
+  if (places.length && !confirm(`Se borrarán tus ${places.length} lugares guardados y sus notas. ¿Continuar?`)) return;
+  nearby?.abort();
+  request?.abort();
+  clearTimeout(timer);
+  found.forEach(m => m.remove());
+  found = [];
+  $('results').replaceChildren();
+  $('find').value = $('search').value = '';
+  close();
+  clearRoute();
+  places = [];
+  save();
+};
+
+const where = () => new Promise(done => {
+  if (!navigator.geolocation) return done(null);
+  navigator.geolocation.getCurrentPosition(
+    p => done({ lng: p.coords.longitude, lat: p.coords.latitude }), () => done(null), { timeout: 5000 });
+});
+
+function tripMessage(text) {
+  $('trip').hidden = false;
+  $('resumen').textContent = text;
+  $('orden').replaceChildren();
+  $('gmapsRoute').hidden = true;
+}
+
+function clearRoute() {
+  map.getSource('ruta')?.setData({ type: 'FeatureCollection', features: [] });
+  $('trip').hidden = true;
+  $('unroute').hidden = true;
+}
+
+$('unroute').onclick = clearRoute;
+$('route').onclick = async () => {
+  const chosen = places.filter(p => picked.has(p.id));
+  if (chosen.length > 10) return tripMessage('Elegí máximo 10 lugares por ruta.');
+  tripMessage('Calculando la mejor ruta…');
+  const me = await where();
+  const stops = chosen.map(p => ({ name: p.name, lng: p.lng, lat: p.lat }));
+  if (me) stops.unshift({ name: 'Tu ubicación', ...me });
+  if (stops.length < 2) return tripMessage('Elegí al menos 2 lugares, o permití el acceso a tu ubicación.');
+  try {
+    const coords = stops.map(p => `${p.lng},${p.lat}`).join(';');
+    const res = await fetch(`https://router.project-osrm.org/trip/v1/driving/${coords}?roundtrip=false&source=first&geometries=geojson`);
+    const data = await res.json();
+    if (!res.ok || data.code !== 'Ok') throw new Error(data.code);
+    const order = data.waypoints.map((w, i) => ({ stop: stops[i], pos: w.waypoint_index }))
+      .sort((a, b) => a.pos - b.pos).map(o => o.stop);
+    const trip = data.trips[0];
+
+    const feature = { type: 'Feature', geometry: trip.geometry };
+    if (map.getSource('ruta')) map.getSource('ruta').setData(feature);
+    else {
+      map.addSource('ruta', { type: 'geojson', data: feature });
+      map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#1c7ed6', 'line-width': 6, 'line-opacity': .85 } });
+    }
+    const bounds = new maplibregl.LngLatBounds();
+    trip.geometry.coordinates.forEach(c => bounds.extend(c));
+    map.fitBounds(bounds, { padding: 60, maxZoom: 15 });
+
+    tripMessage(`${(trip.distance / 1000).toFixed(1)} km · unos ${Math.round(trip.duration / 60)} min en carro, sin tráfico. Orden sugerido:`);
+    order.forEach(p => {
+      const li = document.createElement('li');
+      li.textContent = p.name;
+      $('orden').append(li);
+    });
+    const pt = p => `${p.lat},${p.lng}`;
+    let url = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${pt(order.at(-1))}`;
+    if (!me) url += `&origin=${pt(order[0])}`;
+    const mid = order.slice(1, -1);
+    if (mid.length) url += `&waypoints=${mid.map(pt).join('%7C')}`;
+    $('gmapsRoute').href = url;
+    $('gmapsRoute').hidden = false;
+    $('unroute').hidden = false;
+  } catch {
+    tripMessage('No se pudo calcular la ruta. Intentá de nuevo en un momento.');
+  }
+};
+
+render();
+</script>
+</body>
+</html>
